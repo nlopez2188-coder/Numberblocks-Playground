@@ -1,0 +1,19 @@
+<resources>
+    <string name="app_name">BlockPlay</string>
+    <string name="playground_title">Numberblocks</string>
+    <string name="total_label">Total</string>
+    <string name="blocks_label">Blocks</string>
+    <string name="voice_on_desc">Mute block voices</string>
+    <string name="voice_off_desc">Unmute block voices</string>
+    <string name="auto_merge_on">Auto-Merge: ON</string>
+    <string name="auto_merge_off">Auto-Merge: OFF</string>
+    <string name="auto_merge_desc">Toggle automatic merge on bump</string>
+    <string name="reset_camera_desc">Reset camera view</string>
+    <string name="clear_all_desc">Clear all blocks</string>
+    <string name="spawn_block_desc">Spawn Numberblock %1$d</string>
+    <string name="rainbow_party_desc">Spawn blocks 1 to 5</string>
+    <string name="hint_drag_merge">Drag blocks around and bump them together to add up to 10!</string>
+    <string name="loading_playground">Setting up 3D Physics Playground…</string>
+    <string name="offline_error">Could not load 3D physics libraries. Check connection and tap Retry.</string>
+    <string name="retry_button">Retry</string>
+</resources>

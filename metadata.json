@@ -1,0 +1,6 @@
+{
+  "name": "BlockPlay",
+  "description": "3D physics Numberblocks playground powered by Cannon.js where you spawn, drag, bounce, and merge blocks 1 to 10 with talking TTS voices.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,1214 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+<title>Numberblocks Cannon.js Playground</title>
+<style>
+  * {
+    box-sizing: border-box;
+    -webkit-tap-highlight-color: transparent;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+  html, body {
+    margin: 0;
+    padding: 0;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    background: linear-gradient(180deg, #CFE9FF 0%, #EAF6FF 55%, #FFF7E6 100%);
+    touch-action: none;
+    font-family: system-ui, -apple-system, sans-serif;
+  }
+  #canvas-container {
+    position: fixed;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+  }
+  #merge-preview {
+    position: fixed;
+    left: 50%;
+    top: 46%;
+    transform: translate(-50%, -50%) scale(0.85);
+    padding: 8px 18px;
+    border-radius: 999px;
+    font-weight: 800;
+    font-size: 20px;
+    color: #ffffff;
+    background: rgba(29, 78, 216, 0.92);
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.22);
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity 0.14s ease, transform 0.14s ease;
+    z-index: 20;
+    white-space: nowrap;
+    border: 2px solid rgba(255,255,255,0.85);
+  }
+  #merge-preview.visible {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1);
+  }
+  #merge-preview.too-big {
+    background: rgba(229, 57, 53, 0.94);
+  }
+</style>
+</head>
+<body>
+<div id="canvas-container"></div>
+<div id="merge-preview"></div>
+
+<script>
+(function() {
+  const THREE_URLS = [
+    "https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js",
+    "https://cdn.jsdelivr.net/npm/three@0.128.0/build/three.min.js",
+    "https://unpkg.com/three@0.128.0/build/three.min.js"
+  ];
+  const CANNON_URLS = [
+    "https://cdnjs.cloudflare.com/ajax/libs/cannon.js/0.6.2/cannon.min.js",
+    "https://cdn.jsdelivr.net/npm/cannon@0.6.2/build/cannon.min.js",
+    "https://unpkg.com/cannon@0.6.2/build/cannon.min.js"
+  ];
+
+  function loadScriptWithFallback(urls, checkFn, index) {
+    return new Promise((resolve, reject) => {
+      if (checkFn()) {
+        resolve();
+        return;
+      }
+      if (index >= urls.length) {
+        reject(new Error("Failed to load required library"));
+        return;
+      }
+      const script = document.createElement("script");
+      script.src = urls[index];
+      script.async = true;
+      script.onload = () => {
+        if (checkFn()) resolve();
+        else loadScriptWithFallback(urls, checkFn, index + 1).then(resolve, reject);
+      };
+      script.onerror = () => {
+        loadScriptWithFallback(urls, checkFn, index + 1).then(resolve, reject);
+      };
+      document.head.appendChild(script);
+    });
+  }
+
+  function notifyBridge(fnName, ...args) {
+    try {
+      if (window.AndroidBridge && typeof window.AndroidBridge[fnName] === "function") {
+        window.AndroidBridge[fnName](...args);
+      }
+    } catch (e) {
+      // Ignore bridge errors in standalone tests
+    }
+  }
+
+  Promise.all([
+    loadScriptWithFallback(THREE_URLS, () => typeof window.THREE !== "undefined", 0),
+    loadScriptWithFallback(CANNON_URLS, () => typeof window.CANNON !== "undefined", 0)
+  ]).then(() => {
+    initPlayground();
+    notifyBridge("onEngineReady");
+  }).catch((err) => {
+    notifyBridge("onEngineError", err ? String(err.message || err) : "Load failed");
+  });
+
+  function initPlayground() {
+    const container = document.getElementById("canvas-container");
+    const mergePreviewEl = document.getElementById("merge-preview");
+
+    // ---------------------------------------------------------
+    // 1. Numberblocks 1–10 Specs (Exact Colors & Shapes)
+    // ---------------------------------------------------------
+    const RAINBOW_7 = [
+      "#E53935", // 1 Red (bottom)
+      "#FB8C00", // 2 Orange
+      "#FDD835", // 3 Yellow
+      "#43A047", // 4 Green
+      "#00BCD4", // 5 Cyan
+      "#3949AB", // 6 Indigo/Blue
+      "#9C27B0"  // 7 Violet (top)
+    ];
+
+    const GREY_9 = [
+      "#D5DCE0", // Left column: Light Grey
+      "#90A4AE", // Middle column: Medium Grey
+      "#546E7A"  // Right column: Dark Grey
+    ];
+
+    const NB_CONFIG = {
+      1:  { cols: 1, rows: 1, badgeColor: "#E53935", textColor: "#FFFFFF", name: "One" },
+      2:  { cols: 1, rows: 2, badgeColor: "#FB8C00", textColor: "#FFFFFF", name: "Two" },
+      3:  { cols: 1, rows: 3, badgeColor: "#FDD835", textColor: "#1E293B", name: "Three" },
+      4:  { cols: 2, rows: 2, badgeColor: "#43A047", textColor: "#FFFFFF", name: "Four" },
+      5:  { cols: 1, rows: 5, badgeColor: "#00BCD4", textColor: "#FFFFFF", name: "Five" },
+      6:  { cols: 2, rows: 3, badgeColor: "#8E24AA", textColor: "#FFFFFF", name: "Six" },
+      7:  { cols: 1, rows: 7, badgeColor: "#9C27B0", textColor: "#FFFFFF", name: "Seven" },
+      8:  { cols: 2, rows: 4, badgeColor: "#EC407A", textColor: "#FFFFFF", name: "Eight" },
+      9:  { cols: 3, rows: 3, badgeColor: "#607D8B", textColor: "#FFFFFF", name: "Nine" },
+      10: { cols: 2, rows: 5, badgeColor: "#FFFFFF", textColor: "#E53935", name: "Ten" }
+    };
+
+    const UNIT = 1.0;
+    const ARENA_HALF_X = 7.0;
+    const ARENA_HALF_Z = 5.6;
+
+    // ---------------------------------------------------------
+    // 2. Three.js Scene, Lighting, Playmat Arena
+    // ---------------------------------------------------------
+    const scene = new THREE.Scene();
+
+    const camera = new THREE.PerspectiveCamera(44, window.innerWidth / window.innerHeight, 0.1, 120);
+    const camTarget = new THREE.Vector3(0, 1.8, 0);
+    let camSpherical = { radius: 16.5, theta: 0.0, phi: 0.96 };
+    let desiredCamSpherical = { radius: 16.5, theta: 0.0, phi: 0.96 };
+
+    function applyCamera() {
+      const sinPhi = Math.sin(camSpherical.phi);
+      camera.position.set(
+        camTarget.x + camSpherical.radius * sinPhi * Math.sin(camSpherical.theta),
+        camTarget.y + camSpherical.radius * Math.cos(camSpherical.phi),
+        camTarget.z + camSpherical.radius * sinPhi * Math.cos(camSpherical.theta)
+      );
+      camera.lookAt(camTarget);
+    }
+    applyCamera();
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: "high-performance" });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.outputEncoding = THREE.sRGBEncoding;
+    container.appendChild(renderer.domElement);
+
+    const hemiLight = new THREE.HemisphereLight(0xFFFFFF, 0xFFE8C8, 0.85);
+    hemiLight.position.set(0, 20, 0);
+    scene.add(hemiLight);
+
+    const dirLight = new THREE.DirectionalLight(0xFFFDF5, 0.92);
+    dirLight.position.set(9, 18, 11);
+    dirLight.castShadow = true;
+    dirLight.shadow.mapSize.width = 1024;
+    dirLight.shadow.mapSize.height = 1024;
+    dirLight.shadow.camera.near = 2;
+    dirLight.shadow.camera.far = 45;
+    const d = 11;
+    dirLight.shadow.camera.left = -d;
+    dirLight.shadow.camera.right = d;
+    dirLight.shadow.camera.top = d;
+    dirLight.shadow.camera.bottom = -d;
+    dirLight.shadow.bias = -0.0005;
+    scene.add(dirLight);
+
+    const fillLight = new THREE.DirectionalLight(0xBFDFFF, 0.35);
+    fillLight.position.set(-10, 8, -8);
+    scene.add(fillLight);
+
+    // Playmat Floor Texture
+    function createPlaymatTexture() {
+      const c = document.createElement("canvas");
+      c.width = 512;
+      c.height = 512;
+      const ctx = c.getContext("2d");
+
+      ctx.fillStyle = "#FFF9EC";
+      ctx.fillRect(0, 0, 512, 512);
+
+      // Subtle playful grid
+      ctx.strokeStyle = "rgba(29, 78, 216, 0.08)";
+      ctx.lineWidth = 2;
+      const step = 32;
+      for (let i = 0; i <= 512; i += step) {
+        ctx.beginPath();
+        ctx.moveTo(i, 0);
+        ctx.lineTo(i, 512);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(0, i);
+        ctx.lineTo(512, i);
+        ctx.stroke();
+      }
+
+      // Soft colored border frame
+      ctx.strokeStyle = "#93C5FD";
+      ctx.lineWidth = 18;
+      ctx.strokeRect(10, 10, 492, 492);
+
+      // Decorative corner dots
+      const dots = [
+        { x: 42, y: 42, col: "#EF4444" },
+        { x: 470, y: 42, col: "#F59E0B" },
+        { x: 42, y: 470, col: "#10B981" },
+        { x: 470, y: 470, col: "#3B82F6" }
+      ];
+      dots.forEach(pt => {
+        ctx.fillStyle = pt.col;
+        ctx.beginPath();
+        ctx.arc(pt.x, pt.y, 10, 0, Math.PI * 2);
+        ctx.fill();
+      });
+
+      const tex = new THREE.CanvasTexture(c);
+      tex.encoding = THREE.sRGBEncoding;
+      return tex;
+    }
+
+    const playmatGeo = new THREE.BoxGeometry(ARENA_HALF_X * 2 + 0.8, 0.6, ARENA_HALF_Z * 2 + 0.8);
+    const playmatMat = new THREE.MeshStandardMaterial({
+      map: createPlaymatTexture(),
+      roughness: 0.75,
+      metalness: 0.04
+    });
+    const playmatMesh = new THREE.Mesh(playmatGeo, playmatMat);
+    playmatMesh.position.set(0, -0.3, 0);
+    playmatMesh.receiveShadow = true;
+    scene.add(playmatMesh);
+
+    // Low colorful bumper rails around playmat
+    const railMat = new THREE.MeshStandardMaterial({ color: 0x3B82F6, roughness: 0.45, metalness: 0.08 });
+    function addBumperRail(w, h, dLen, x, y, z) {
+      const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, dLen), railMat);
+      m.position.set(x, y, z);
+      m.castShadow = true;
+      m.receiveShadow = true;
+      scene.add(m);
+    }
+    addBumperRail(ARENA_HALF_X * 2 + 1.0, 0.35, 0.3, 0, 0.175, -ARENA_HALF_Z - 0.25);
+    addBumperRail(ARENA_HALF_X * 2 + 1.0, 0.35, 0.3, 0, 0.175, ARENA_HALF_Z + 0.25);
+    addBumperRail(0.3, 0.35, ARENA_HALF_Z * 2 + 0.8, -ARENA_HALF_X - 0.25, 0.175, 0);
+    addBumperRail(0.3, 0.35, ARENA_HALF_Z * 2 + 0.8, ARENA_HALF_X + 0.25, 0.175, 0);
+
+    // ---------------------------------------------------------
+    // 3. Cannon.js Physics World
+    // ---------------------------------------------------------
+    const world = new CANNON.World();
+    world.gravity.set(0, -25, 0);
+    world.broadphase = new CANNON.SAPBroadphase(world);
+    world.solver.iterations = 12;
+    world.allowSleep = false;
+
+    const blockPhysMat = new CANNON.Material("block");
+    const floorPhysMat = new CANNON.Material("floor");
+
+    world.addContactMaterial(new CANNON.ContactMaterial(blockPhysMat, floorPhysMat, {
+      friction: 0.42,
+      restitution: 0.30
+    }));
+    world.addContactMaterial(new CANNON.ContactMaterial(blockPhysMat, blockPhysMat, {
+      friction: 0.38,
+      restitution: 0.36
+    }));
+
+    // Ground plane
+    const groundBody = new CANNON.Body({ mass: 0, material: floorPhysMat });
+    groundBody.addShape(new CANNON.Plane());
+    groundBody.quaternion.setFromAxisAngle(new CANNON.Vec3(1, 0, 0), -Math.PI / 2);
+    world.addBody(groundBody);
+
+    // Invisible tall arena boundary walls so blocks stay inside
+    function addWall(nx, ny, nz, px, py, pz) {
+      const wall = new CANNON.Body({ mass: 0, material: floorPhysMat });
+      wall.addShape(new CANNON.Plane());
+      wall.position.set(px, py, pz);
+      const q = new CANNON.Quaternion();
+      q.setFromVectors(new CANNON.Vec3(0, 0, 1), new CANNON.Vec3(nx, ny, nz));
+      wall.quaternion.copy(q);
+      world.addBody(wall);
+    }
+    addWall( 1, 0,  0, -ARENA_HALF_X, 0, 0);
+    addWall(-1, 0,  0,  ARENA_HALF_X, 0, 0);
+    addWall( 0, 0,  1, 0, 0, -ARENA_HALF_Z);
+    addWall( 0, 0, -1, 0, 0,  ARENA_HALF_Z);
+
+    // Drag anchor body (kinematic, non-colliding)
+    const dragAnchorBody = new CANNON.Body({
+      mass: 0,
+      type: CANNON.Body.KINEMATIC,
+      collisionFilterGroup: 0,
+      collisionFilterMask: 0
+    });
+    world.addBody(dragAnchorBody);
+
+    // ---------------------------------------------------------
+    // 4. Cached Cube Textures & Material Builders
+    // ---------------------------------------------------------
+    const cubeMaterialCache = new Map();
+    const sharedUnitGeo = new THREE.BoxGeometry(UNIT * 0.96, UNIT * 0.96, UNIT * 0.96);
+
+    function createCubeMaterial(fillHex, borderHex, borderWidthRatio) {
+      const key = fillHex + "_" + borderHex + "_" + borderWidthRatio;
+      if (cubeMaterialCache.has(key)) return cubeMaterialCache.get(key);
+
+      const size = 128;
+      const canvas = document.createElement("canvas");
+      canvas.width = size;
+      canvas.height = size;
+      const ctx = canvas.getContext("2d");
+
+      ctx.fillStyle = fillHex;
+      ctx.fillRect(0, 0, size, size);
+
+      // Subtle glossy inner highlight
+      const grad = ctx.createLinearGradient(0, 0, size, size);
+      grad.addColorStop(0, "rgba(255,255,255,0.18)");
+      grad.addColorStop(0.5, "rgba(255,255,255,0.0)");
+      grad.addColorStop(1, "rgba(0,0,0,0.08)");
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, size, size);
+
+      // Crisp border outline
+      const bw = Math.max(4, Math.round(size * borderWidthRatio));
+      ctx.strokeStyle = borderHex;
+      ctx.lineWidth = bw;
+      ctx.strokeRect(bw / 2, bw / 2, size - bw, size - bw);
+
+      const tex = new THREE.CanvasTexture(canvas);
+      tex.encoding = THREE.sRGBEncoding;
+      const mat = new THREE.MeshStandardMaterial({
+        map: tex,
+        roughness: 0.32,
+        metalness: 0.05
+      });
+      cubeMaterialCache.set(key, mat);
+      return mat;
+    }
+
+    function createNumberlingTexture(value, bgHex, txtHex, hasRedOutline) {
+      const size = 128;
+      const canvas = document.createElement("canvas");
+      canvas.width = size;
+      canvas.height = size;
+      const ctx = canvas.getContext("2d");
+
+      ctx.clearRect(0, 0, size, size);
+      ctx.beginPath();
+      ctx.arc(64, 64, 52, 0, Math.PI * 2);
+      ctx.fillStyle = bgHex;
+      ctx.fill();
+
+      ctx.lineWidth = hasRedOutline ? 10 : 7;
+      ctx.strokeStyle = hasRedOutline ? "#E53935" : "#FFFFFF";
+      ctx.stroke();
+
+      ctx.fillStyle = txtHex;
+      ctx.font = "900 58px system-ui, -apple-system, sans-serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(String(value), 64, 67);
+
+      const tex = new THREE.CanvasTexture(canvas);
+      tex.encoding = THREE.sRGBEncoding;
+      return tex;
+    }
+
+    function getUnitCubeColor(value, col, row) {
+      switch (value) {
+        case 1: return "#E53935";
+        case 2: return "#FB8C00";
+        case 3: return "#FDD835";
+        case 4: return "#43A047";
+        case 5: return "#00BCD4";
+        case 6: return "#8E24AA";
+        case 7: return RAINBOW_7[row % RAINBOW_7.length];
+        case 8: return "#EC407A";
+        case 9: return GREY_9[col % GREY_9.length];
+        case 10: return "#FFFFFF";
+        default: return "#E53935";
+      }
+    }
+
+    // ---------------------------------------------------------
+    // 5. Face Builder (Eyes, Mouth, Numberblock Personality)
+    // ---------------------------------------------------------
+    function buildFace(value, cols, rows) {
+      const faceGroup = new THREE.Group();
+      const topY = ((rows - 1) * 0.5) * UNIT;
+      const faceY = value === 9 ? topY - 0.25 : topY;
+      const frontZ = 0.5 * UNIT + 0.015;
+      faceGroup.position.set(0, faceY, frontZ);
+
+      const whiteMat = new THREE.MeshBasicMaterial({ color: 0xFFFFFF });
+      const darkMat = new THREE.MeshBasicMaterial({ color: 0x1E293B });
+      const redMat = new THREE.MeshBasicMaterial({ color: 0xE53935 });
+      const mouthMat = new THREE.MeshBasicMaterial({ color: 0x1E293B });
+      const tongueMat = new THREE.MeshBasicMaterial({ color: 0xFF6B8B });
+
+      const eyes = [];
+
+      function addEye(x, y, radius, irisColorHex) {
+        const eyeGroup = new THREE.Group();
+        eyeGroup.position.set(x, y, 0);
+
+        // Eye rim (square-ish feel for 4, red accent for 10, dark outline for all)
+        const rimGeo = new THREE.CircleGeometry(radius * 1.18, 24);
+        const rimMat = new THREE.MeshBasicMaterial({
+          color: value === 10 ? 0xE53935 : (value === 8 ? 0xAD1457 : 0x1E293B)
+        });
+        const rim = new THREE.Mesh(rimGeo, rimMat);
+        eyeGroup.add(rim);
+
+        const sclera = new THREE.Mesh(new THREE.CircleGeometry(radius, 24), whiteMat);
+        sclera.position.z = 0.005;
+        eyeGroup.add(sclera);
+
+        const pupil = new THREE.Mesh(new THREE.CircleGeometry(radius * 0.52, 20),
+          irisColorHex ? new THREE.MeshBasicMaterial({ color: irisColorHex }) : darkMat);
+        pupil.position.set(0, -radius * 0.05, 0.01);
+        eyeGroup.add(pupil);
+
+        const glint = new THREE.Mesh(new THREE.CircleGeometry(radius * 0.2, 12), whiteMat);
+        glint.position.set(radius * 0.18, radius * 0.16, 0.015);
+        eyeGroup.add(glint);
+
+        faceGroup.add(eyeGroup);
+        eyes.push(eyeGroup);
+      }
+
+      if (value === 1) {
+        // One has 1 iconic big center eye
+        addEye(0, 0.12, 0.20, null);
+      } else {
+        const eyeSpread = cols >= 2 ? 0.27 : 0.20;
+        const eyeRadius = cols >= 2 ? 0.145 : 0.135;
+        addEye(-eyeSpread, 0.13, eyeRadius, null);
+        addEye(eyeSpread, 0.13, eyeRadius, null);
+      }
+
+      // Cute expressive mouth (scales when speaking!)
+      const mouthGroup = new THREE.Group();
+      mouthGroup.position.set(0, -0.16, 0.01);
+
+      const mouthOuter = new THREE.Mesh(
+        new THREE.CircleGeometry(0.14, 20, Math.PI, Math.PI),
+        mouthMat
+      );
+      mouthGroup.add(mouthOuter);
+
+      const tongue = new THREE.Mesh(
+        new THREE.CircleGeometry(0.08, 16, Math.PI, Math.PI),
+        tongueMat
+      );
+      tongue.position.set(0, -0.02, 0.005);
+      mouthGroup.add(tongue);
+
+      faceGroup.add(mouthGroup);
+
+      return { faceGroup, mouthGroup, eyes };
+    }
+
+    // ---------------------------------------------------------
+    // 6. Particle Confetti System for Merges & Spawns
+    // ---------------------------------------------------------
+    const particles = [];
+    const particleGeo = new THREE.BoxGeometry(0.16, 0.16, 0.16);
+
+    function spawnBurst(pos, hexList, count) {
+      for (let i = 0; i < count; i++) {
+        const col = hexList[i % hexList.length];
+        const mat = new THREE.MeshBasicMaterial({ color: col });
+        const mesh = new THREE.Mesh(particleGeo, mat);
+        mesh.position.copy(pos);
+        scene.add(mesh);
+
+        const angle = Math.random() * Math.PI * 2;
+        const speed = 2.5 + Math.random() * 5.0;
+        particles.push({
+          mesh,
+          vx: Math.cos(angle) * speed,
+          vy: 3.5 + Math.random() * 5.5,
+          vz: Math.sin(angle) * speed,
+          life: 0.7 + Math.random() * 0.4,
+          maxLife: 1.0
+        });
+      }
+    }
+
+    // ---------------------------------------------------------
+    // 7. Numberblock Entity Management
+    // ---------------------------------------------------------
+    let nextBlockId = 1;
+    const blocks = [];
+    const blockByBodyId = new Map();
+    let pendingMerges = [];
+    let autoMergeOnBump = true;
+    let lastTooBigSpeakTime = 0;
+
+    function createNumberblock(value, pos, vel) {
+      const cfg = NB_CONFIG[value];
+      if (!cfg) return null;
+
+      const id = nextBlockId++;
+      const cols = cfg.cols;
+      const rows = cfg.rows;
+      const halfW = (cols * UNIT) * 0.5;
+      const halfH = (rows * UNIT) * 0.5;
+      const halfD = UNIT * 0.5;
+
+      // Cannon.js Body
+      const body = new CANNON.Body({
+        mass: Math.max(1, value * 0.9),
+        material: blockPhysMat,
+        linearDamping: 0.18,
+        angularDamping: 0.35
+      });
+      body.addShape(new CANNON.Box(new CANNON.Vec3(halfW, halfH, halfD)));
+      body.position.set(pos.x, pos.y, pos.z);
+      if (vel) {
+        body.velocity.set(vel.x, vel.y, vel.z);
+      }
+
+      // Three.js Group
+      const meshGroup = new THREE.Group();
+      const visualGroup = new THREE.Group(); // For squash/stretch pop animations
+      meshGroup.add(visualGroup);
+
+      const isTen = value === 10;
+      const borderColor = isTen ? "#E53935" : "rgba(15, 23, 42, 0.28)";
+      const borderRatio = isTen ? 0.11 : 0.055;
+
+      const cubeMeshes = [];
+      for (let r = 0; r < rows; r++) {
+        for (let c = 0; c < cols; c++) {
+          const fillHex = getUnitCubeColor(value, c, r);
+          const mat = createCubeMaterial(fillHex, borderColor, borderRatio);
+          const cube = new THREE.Mesh(sharedUnitGeo, mat);
+          cube.position.set(
+            (c - (cols - 1) * 0.5) * UNIT,
+            (r - (rows - 1) * 0.5) * UNIT,
+            0
+          );
+          cube.castShadow = true;
+          cube.receiveShadow = true;
+          cube.userData.blockId = id;
+          visualGroup.add(cube);
+          cubeMeshes.push(cube);
+        }
+      }
+
+      // Bold 3D red outer perimeter frame for Numberblock 10 (white with red outline)
+      if (isTen) {
+        const redFrameMat = new THREE.MeshBasicMaterial({ color: 0xE53935 });
+        const fw = cols * UNIT;
+        const fh = rows * UNIT;
+        const fd = UNIT;
+        const t = 0.085;
+        const bars = [
+          // Vertical corner pillars
+          [t, fh + t, t, -fw * 0.5, 0,  fd * 0.5],
+          [t, fh + t, t,  fw * 0.5, 0,  fd * 0.5],
+          [t, fh + t, t, -fw * 0.5, 0, -fd * 0.5],
+          [t, fh + t, t,  fw * 0.5, 0, -fd * 0.5],
+          // Top & bottom horizontal bars (front & back)
+          [fw + t, t, t, 0,  fh * 0.5,  fd * 0.5],
+          [fw + t, t, t, 0, -fh * 0.5,  fd * 0.5],
+          [fw + t, t, t, 0,  fh * 0.5, -fd * 0.5],
+          [fw + t, t, t, 0, -fh * 0.5, -fd * 0.5],
+          // Side depth connectors (top & bottom)
+          [t, t, fd + t, -fw * 0.5,  fh * 0.5, 0],
+          [t, t, fd + t,  fw * 0.5,  fh * 0.5, 0],
+          [t, t, fd + t, -fw * 0.5, -fh * 0.5, 0],
+          [t, t, fd + t,  fw * 0.5, -fh * 0.5, 0]
+        ];
+        bars.forEach(([bw, bh, bd, bx, by, bz]) => {
+          const bar = new THREE.Mesh(new THREE.BoxGeometry(bw, bh, bd), redFrameMat);
+          bar.position.set(bx, by, bz);
+          visualGroup.add(bar);
+        });
+      }
+
+      // Selection / Merge Glow Ring (invisible unless hovered for merge)
+      const ringGeo = new THREE.RingGeometry(Math.max(halfW, halfD) * 0.9, Math.max(halfW, halfD) * 1.28, 32);
+      const ringMat = new THREE.MeshBasicMaterial({
+        color: 0xFBBF24,
+        side: THREE.DoubleSide,
+        transparent: true,
+        opacity: 0.0
+      });
+      const glowRing = new THREE.Mesh(ringGeo, ringMat);
+      glowRing.rotation.x = -Math.PI / 2;
+      glowRing.position.y = -halfH + 0.05;
+      visualGroup.add(glowRing);
+
+      // Face
+      const { faceGroup, mouthGroup, eyes } = buildFace(value, cols, rows);
+      visualGroup.add(faceGroup);
+
+      // Floating Numberling Badge above head
+      const badgeTex = createNumberlingTexture(value, cfg.badgeColor, cfg.textColor, isTen);
+      const badgeMat = new THREE.SpriteMaterial({ map: badgeTex, transparent: true });
+      const badgeSprite = new THREE.Sprite(badgeMat);
+      badgeSprite.scale.set(0.82, 0.82, 1);
+      badgeSprite.position.set(0, halfH + 0.72, 0);
+      visualGroup.add(badgeSprite);
+
+      scene.add(meshGroup);
+      world.addBody(body);
+
+      const entity = {
+        id,
+        value,
+        cols,
+        rows,
+        halfW,
+        halfH,
+        halfD,
+        radius: Math.hypot(halfW, halfH * 0.55, halfD),
+        body,
+        meshGroup,
+        visualGroup,
+        cubeMeshes,
+        mouthGroup,
+        eyes,
+        glowRing,
+        spawnTime: performance.now(),
+        lastDraggedTime: 0,
+        speaking: false,
+        speakFallbackUntil: 0,
+        popScale: 0.25,
+        nextBlinkTime: performance.now() + 1500 + Math.random() * 2500
+      };
+
+      // Collision listener for auto-merging
+      body.addEventListener("collide", (e) => {
+        const other = blockByBodyId.get(e.body.id);
+        if (!other || other.id === entity.id) return;
+        if (entity.id < other.id) {
+          queueCollisionCheck(entity, other);
+        }
+      });
+
+      blocks.push(entity);
+      blockByBodyId.set(body.id, entity);
+      syncStatsToAndroid();
+      return entity;
+    }
+
+    function removeNumberblock(entity) {
+      const idx = blocks.indexOf(entity);
+      if (idx !== -1) blocks.splice(idx, 1);
+      blockByBodyId.delete(entity.body.id);
+      world.removeBody(entity.body);
+      scene.remove(entity.meshGroup);
+      if (dragState.block === entity) {
+        releaseDrag(false);
+      }
+    }
+
+    function queueCollisionCheck(a, b) {
+      const now = performance.now();
+      if (now - a.spawnTime < 450 || now - b.spawnTime < 450) return;
+
+      const isDraggedInvolved =
+        dragState.block === a ||
+        dragState.block === b ||
+        (now - a.lastDraggedTime < 1400) ||
+        (now - b.lastDraggedTime < 1400);
+
+      if (!autoMergeOnBump && !isDraggedInvolved) return;
+
+      if (a.value + b.value <= 10) {
+        // Avoid duplicate queueing
+        const already = pendingMerges.some(
+          m => (m.a === a && m.b === b) || (m.a === b && m.b === a)
+        );
+        if (!already) {
+          pendingMerges.push({ a, b });
+        }
+      } else if (isDraggedInvolved && now - lastTooBigSpeakTime > 1800) {
+        lastTooBigSpeakTime = now;
+        notifyBridge("onTooBigAttempt", a.value, b.value);
+      }
+    }
+
+    function performMerge(a, b) {
+      if (!blocks.includes(a) || !blocks.includes(b)) return;
+      const sum = a.value + b.value;
+      if (sum > 10) return;
+
+      const midPos = new CANNON.Vec3(
+        (a.body.position.x + b.body.position.x) * 0.5,
+        Math.max(NB_CONFIG[sum].rows * 0.5 + 0.15, (a.body.position.y + b.body.position.y) * 0.5),
+        (a.body.position.z + b.body.position.z) * 0.5
+      );
+
+      // Clamp inside arena
+      midPos.x = Math.max(-ARENA_HALF_X + 1.5, Math.min(ARENA_HALF_X - 1.5, midPos.x));
+      midPos.z = Math.max(-ARENA_HALF_Z + 1.0, Math.min(ARENA_HALF_Z - 1.0, midPos.z));
+
+      const aVal = a.value;
+      const bVal = b.value;
+
+      if (dragState.block === a || dragState.block === b) {
+        releaseDrag(false);
+      }
+
+      removeNumberblock(a);
+      removeNumberblock(b);
+
+      const merged = createNumberblock(sum, midPos, new CANNON.Vec3(0, 5.2, 0));
+      if (merged) {
+        merged.popScale = 1.45; // Big joyful squash-stretch pop!
+        const burstColors = sum === 7 ? RAINBOW_7 : [NB_CONFIG[sum].badgeColor, "#FFFFFF", "#FDE047"];
+        spawnBurst(new THREE.Vector3(midPos.x, midPos.y, midPos.z), burstColors, 18);
+        notifyBridge("onBlocksMerged", merged.id, aVal, bVal, sum);
+        startSpeakFallback(merged);
+      }
+      syncStatsToAndroid();
+    }
+
+    function startSpeakFallback(entity) {
+      entity.speakFallbackUntil = performance.now() + 1300;
+    }
+
+    function syncStatsToAndroid() {
+      const count = blocks.length;
+      let total = 0;
+      for (let i = 0; i < count; i++) total += blocks[i].value;
+      notifyBridge("onPlaygroundStatsChanged", count, total);
+    }
+
+    // ---------------------------------------------------------
+    // 8. Touch / Mouse Dragging & Camera Orbit
+    // ---------------------------------------------------------
+    const raycaster = new THREE.Raycaster();
+    const ndc = new THREE.Vector2();
+    const dragPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -2.2);
+    const dragHitPoint = new THREE.Vector3();
+
+    const dragState = {
+      mode: "none", // "block" | "camera" | "none"
+      pointerId: null,
+      block: null,
+      constraint: null,
+      startX: 0,
+      startY: 0,
+      lastX: 0,
+      lastY: 0,
+      startTime: 0,
+      moved: false,
+      mergeTarget: null
+    };
+
+    function updateNdc(clientX, clientY) {
+      ndc.x = (clientX / window.innerWidth) * 2 - 1;
+      ndc.y = -(clientY / window.innerHeight) * 2 + 1;
+    }
+
+    function findMergeCandidate(draggedBlock) {
+      let best = null;
+      let bestDist = Infinity;
+      const p1 = draggedBlock.body.position;
+      for (let i = 0; i < blocks.length; i++) {
+        const other = blocks[i];
+        if (other === draggedBlock) continue;
+        const p2 = other.body.position;
+        const dx = p1.x - p2.x;
+        const dy = p1.y - p2.y;
+        const dz = p1.z - p2.z;
+        const dist = Math.sqrt(dx * dx + dy * dy * 0.45 + dz * dz);
+        const threshold = (draggedBlock.halfW + other.halfW) + 1.35;
+        if (dist < threshold && dist < bestDist) {
+          bestDist = dist;
+          best = other;
+        }
+      }
+      return best;
+    }
+
+    function updateMergeHighlight(draggedBlock) {
+      for (let i = 0; i < blocks.length; i++) {
+        blocks[i].glowRing.material.opacity = 0;
+      }
+      if (!draggedBlock) {
+        mergePreviewEl.classList.remove("visible", "too-big");
+        dragState.mergeTarget = null;
+        return;
+      }
+
+      const candidate = findMergeCandidate(draggedBlock);
+      dragState.mergeTarget = candidate;
+
+      if (candidate) {
+        const sum = draggedBlock.value + candidate.value;
+        if (sum <= 10) {
+          draggedBlock.glowRing.material.color.setHex(0xFBBF24);
+          draggedBlock.glowRing.material.opacity = 0.85;
+          candidate.glowRing.material.color.setHex(0x22C55E);
+          candidate.glowRing.material.opacity = 0.9;
+          mergePreviewEl.textContent = `${draggedBlock.value} + ${candidate.value} = ${sum}`;
+          mergePreviewEl.classList.remove("too-big");
+          mergePreviewEl.classList.add("visible");
+        } else {
+          draggedBlock.glowRing.material.color.setHex(0xEF4444);
+          draggedBlock.glowRing.material.opacity = 0.75;
+          candidate.glowRing.material.color.setHex(0xEF4444);
+          candidate.glowRing.material.opacity = 0.75;
+          mergePreviewEl.textContent = `${draggedBlock.value} + ${candidate.value} > 10!`;
+          mergePreviewEl.classList.add("visible", "too-big");
+        }
+      } else {
+        mergePreviewEl.classList.remove("visible", "too-big");
+      }
+    }
+
+    function startBlockDrag(block, hitPointWorld, clientX, clientY, pointerId) {
+      dragState.mode = "block";
+      dragState.pointerId = pointerId;
+      dragState.block = block;
+      dragState.startX = clientX;
+      dragState.startY = clientY;
+      dragState.lastX = clientX;
+      dragState.lastY = clientY;
+      dragState.startTime = performance.now();
+      dragState.moved = false;
+
+      // Lift drag plane slightly above floor so block floats smoothly over obstacles
+      const liftY = Math.max(block.halfH + 0.85, hitPointWorld.y + 0.65);
+      dragPlane.constant = -liftY;
+
+      dragAnchorBody.position.set(hitPointWorld.x, liftY, hitPointWorld.z);
+
+      // Local pivot slightly above center so block hangs upright like a toy
+      const localPivot = new CANNON.Vec3(0, Math.min(0.4, block.halfH * 0.35), 0);
+      const constraint = new CANNON.PointToPointConstraint(
+        block.body,
+        localPivot,
+        dragAnchorBody,
+        new CANNON.Vec3(0, 0, 0),
+        1e5
+      );
+      world.addConstraint(constraint);
+      dragState.constraint = constraint;
+
+      block.body.angularDamping = 0.88;
+      block.body.linearDamping = 0.45;
+      block.lastDraggedTime = performance.now();
+    }
+
+    function releaseDrag(allowTapOrMerge) {
+      const block = dragState.block;
+      const wasMoved = dragState.moved;
+      const elapsed = performance.now() - dragState.startTime;
+      const mergeCandidate = dragState.mergeTarget;
+
+      if (dragState.constraint) {
+        world.removeConstraint(dragState.constraint);
+        dragState.constraint = null;
+      }
+
+      if (block) {
+        block.body.angularDamping = 0.35;
+        block.body.linearDamping = 0.18;
+        block.lastDraggedTime = performance.now();
+
+        if (allowTapOrMerge) {
+          if (!wasMoved && elapsed < 260) {
+            // Quick tap -> Hop & Speak!
+            block.body.velocity.y = Math.max(block.body.velocity.y, 7.2);
+            block.popScale = 1.24;
+            notifyBridge("onBlockTapped", block.id, block.value);
+            startSpeakFallback(block);
+          } else if (mergeCandidate) {
+            if (block.value + mergeCandidate.value <= 10) {
+              performMerge(block, mergeCandidate);
+            } else {
+              // Gentle bounce apart + TTS feedback
+              const push = new CANNON.Vec3(
+                block.body.position.x - mergeCandidate.body.position.x,
+                0.5,
+                block.body.position.z - mergeCandidate.body.position.z
+              );
+              push.normalize();
+              block.body.velocity.set(push.x * 5, 4.5, push.z * 5);
+              notifyBridge("onTooBigAttempt", block.value, mergeCandidate.value);
+            }
+          }
+        }
+      }
+
+      dragState.mode = "none";
+      dragState.pointerId = null;
+      dragState.block = null;
+      updateMergeHighlight(null);
+    }
+
+    const domEl = renderer.domElement;
+
+    domEl.addEventListener("pointerdown", (e) => {
+      if (dragState.mode !== "none") return;
+      updateNdc(e.clientX, e.clientY);
+      raycaster.setFromCamera(ndc, camera);
+
+      const meshes = [];
+      for (let i = 0; i < blocks.length; i++) {
+        meshes.push(...blocks[i].cubeMeshes);
+      }
+      const hits = raycaster.intersectObjects(meshes, false);
+      if (hits.length > 0) {
+        const hit = hits[0];
+        const blockId = hit.object.userData.blockId;
+        const block = blocks.find(b => b.id === blockId);
+        if (block) {
+          startBlockDrag(block, hit.point, e.clientX, e.clientY, e.pointerId);
+          return;
+        }
+      }
+
+      // Background touch -> orbit camera
+      dragState.mode = "camera";
+      dragState.pointerId = e.pointerId;
+      dragState.startX = e.clientX;
+      dragState.startY = e.clientY;
+      dragState.lastX = e.clientX;
+      dragState.lastY = e.clientY;
+    });
+
+    window.addEventListener("pointermove", (e) => {
+      if (dragState.mode === "none" || e.pointerId !== dragState.pointerId) return;
+
+      const dx = e.clientX - dragState.lastX;
+      const dy = e.clientY - dragState.lastY;
+      dragState.lastX = e.clientX;
+      dragState.lastY = e.clientY;
+
+      if (Math.hypot(e.clientX - dragState.startX, e.clientY - dragState.startY) > 10) {
+        dragState.moved = true;
+      }
+
+      if (dragState.mode === "block" && dragState.block) {
+        updateNdc(e.clientX, e.clientY);
+        raycaster.setFromCamera(ndc, camera);
+        if (raycaster.ray.intersectPlane(dragPlane, dragHitPoint)) {
+          const clampedX = Math.max(-ARENA_HALF_X + 0.6, Math.min(ARENA_HALF_X - 0.6, dragHitPoint.x));
+          const clampedZ = Math.max(-ARENA_HALF_Z + 0.6, Math.min(ARENA_HALF_Z - 0.6, dragHitPoint.z));
+          dragAnchorBody.position.set(clampedX, -dragPlane.constant, clampedZ);
+          dragState.block.lastDraggedTime = performance.now();
+          updateMergeHighlight(dragState.block);
+        }
+      } else if (dragState.mode === "camera") {
+        desiredCamSpherical.theta -= dx * 0.0065;
+        desiredCamSpherical.phi = Math.max(0.45, Math.min(1.28, desiredCamSpherical.phi - dy * 0.0055));
+      }
+    });
+
+    window.addEventListener("pointerup", (e) => {
+      if (e.pointerId !== dragState.pointerId) return;
+      if (dragState.mode === "block") {
+        releaseDrag(true);
+      } else if (dragState.mode === "camera") {
+        dragState.mode = "none";
+        dragState.pointerId = null;
+      }
+    });
+
+    window.addEventListener("pointercancel", (e) => {
+      if (e.pointerId !== dragState.pointerId) return;
+      if (dragState.mode === "block") {
+        releaseDrag(false);
+      } else {
+        dragState.mode = "none";
+        dragState.pointerId = null;
+      }
+    });
+
+    window.addEventListener("resize", () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+
+    // ---------------------------------------------------------
+    // 9. Exposed API for Kotlin Compose Controls & TTS Sync
+    // ---------------------------------------------------------
+    window.NumberblocksAPI = {
+      spawnBlock(value) {
+        const val = Math.max(1, Math.min(10, parseInt(value, 10) || 1));
+        const cfg = NB_CONFIG[val];
+        const spawnX = (Math.random() - 0.5) * 6.5;
+        const spawnZ = (Math.random() - 0.5) * 4.0;
+        const spawnY = cfg.rows * 0.5 + 4.8;
+        const block = createNumberblock(
+          val,
+          new CANNON.Vec3(spawnX, spawnY, spawnZ),
+          new CANNON.Vec3((Math.random() - 0.5) * 1.2, -1.5, (Math.random() - 0.5) * 1.2)
+        );
+        if (block) {
+          block.popScale = 1.22;
+          spawnBurst(
+            new THREE.Vector3(spawnX, spawnY, spawnZ),
+            val === 7 ? RAINBOW_7 : [cfg.badgeColor, "#FFFFFF"],
+            10
+          );
+          notifyBridge("onBlockSpawned", block.id, val);
+          startSpeakFallback(block);
+        }
+      },
+
+      spawnStarterSet() {
+        this.clearAll(true);
+        const starters = [
+          { v: 1, x: -3.2, z: 0.6 },
+          { v: 2, x: -0.9, z: -0.5 },
+          { v: 3, x: 1.4,  z: 0.7 },
+          { v: 4, x: 3.6,  z: -0.4 }
+        ];
+        starters.forEach((s, idx) => {
+          const cfg = NB_CONFIG[s.v];
+          const b = createNumberblock(
+            s.v,
+            new CANNON.Vec3(s.x, cfg.rows * 0.5 + 3.2 + idx * 0.9, s.z),
+            new CANNON.Vec3(0, 0, 0)
+          );
+          if (b) b.popScale = 1.15;
+        });
+        syncStatsToAndroid();
+      },
+
+      clearAll(silent) {
+        releaseDrag(false);
+        while (blocks.length > 0) {
+          const b = blocks[blocks.length - 1];
+          spawnBurst(
+            new THREE.Vector3(b.body.position.x, b.body.position.y, b.body.position.z),
+            [NB_CONFIG[b.value].badgeColor, "#FFFFFF"],
+            6
+          );
+          removeNumberblock(b);
+        }
+        pendingMerges = [];
+        syncStatsToAndroid();
+        if (!silent) {
+          notifyBridge("onPlaygroundCleared");
+        }
+      },
+
+      resetCamera() {
+        desiredCamSpherical = { radius: 16.5, theta: 0.0, phi: 0.96 };
+      },
+
+      setAutoMerge(enabled) {
+        autoMergeOnBump = Boolean(enabled);
+      },
+
+      setBlockSpeaking(blockId, isSpeaking) {
+        const b = blocks.find(item => item.id === blockId);
+        if (b) {
+          b.speaking = Boolean(isSpeaking);
+          if (!isSpeaking) b.speakFallbackUntil = 0;
+        }
+      }
+    };
+
+    // ---------------------------------------------------------
+    // 10. Main Physics & Animation Loop
+    // ---------------------------------------------------------
+    let lastTime = performance.now();
+
+    function animate(now) {
+      requestAnimationFrame(animate);
+      const dt = Math.min(0.05, (now - lastTime) / 1000);
+      lastTime = now;
+
+      // Smooth camera interpolation
+      camSpherical.radius += (desiredCamSpherical.radius - camSpherical.radius) * 0.14;
+      camSpherical.theta  += (desiredCamSpherical.theta  - camSpherical.theta)  * 0.14;
+      camSpherical.phi    += (desiredCamSpherical.phi    - camSpherical.phi)    * 0.14;
+      applyCamera();
+
+      // Step Cannon.js world
+      world.step(1 / 60, dt, 3);
+
+      // Process queued merges safely outside solver callback
+      if (pendingMerges.length > 0) {
+        const batch = pendingMerges.splice(0, pendingMerges.length);
+        for (let i = 0; i < batch.length; i++) {
+          performMerge(batch[i].a, batch[i].b);
+        }
+      }
+
+      // Gently self-right dragged block so face stays forward & upright
+      if (dragState.mode === "block" && dragState.block) {
+        const b = dragState.block.body;
+        b.angularVelocity.scale(0.82, b.angularVelocity);
+        // Soft upright torque
+        const up = new CANNON.Vec3(0, 1, 0);
+        const localUp = b.quaternion.vmult(new CANNON.Vec3(0, 1, 0));
+        const torque = localUp.cross(up);
+        b.torque.x += torque.x * 35;
+        b.torque.z += torque.z * 35;
+      }
+
+      // Sync Three.js meshes & animate expressions
+      for (let i = 0; i < blocks.length; i++) {
+        const b = blocks[i];
+        b.meshGroup.position.copy(b.body.position);
+        b.meshGroup.quaternion.copy(b.body.quaternion);
+
+        // Pop / squash-stretch spring recovery
+        b.popScale += (1.0 - b.popScale) * 0.18;
+        const stretchY = b.popScale;
+        const squashXZ = 1.0 + (1.0 - b.popScale) * 0.35;
+        b.visualGroup.scale.set(squashXZ, stretchY, squashXZ);
+
+        // Talking mouth animation
+        const isTalking = b.speaking || now < b.speakFallbackUntil;
+        if (isTalking) {
+          const talkWave = 1.0 + Math.abs(Math.sin(now * 0.022)) * 1.15;
+          b.mouthGroup.scale.set(1.1, talkWave, 1.0);
+        } else {
+          b.mouthGroup.scale.set(1.0, 0.85, 1.0);
+        }
+
+        // Cute periodic eye blink
+        if (now > b.nextBlinkTime) {
+          const blinkElapsed = now - b.nextBlinkTime;
+          if (blinkElapsed < 140) {
+            const sy = Math.max(0.12, Math.abs(Math.cos((blinkElapsed / 140) * Math.PI)));
+            b.eyes.forEach(e => { e.scale.y = sy; });
+          } else {
+            b.eyes.forEach(e => { e.scale.y = 1.0; });
+            b.nextBlinkTime = now + 2200 + Math.random() * 3200;
+          }
+        }
+      }
+
+      // Update merge preview while dragging
+      if (dragState.mode === "block" && dragState.block) {
+        updateMergeHighlight(dragState.block);
+      }
+
+      // Update particles
+      for (let i = particles.length - 1; i >= 0; i--) {
+        const p = particles[i];
+        p.life -= dt;
+        if (p.life <= 0) {
+          scene.remove(p.mesh);
+          p.mesh.material.dispose();
+          particles.splice(i, 1);
+        } else {
+          p.vy -= 14 * dt;
+          p.mesh.position.x += p.vx * dt;
+          p.mesh.position.y += p.vy * dt;
+          p.mesh.position.z += p.vz * dt;
+          p.mesh.rotation.x += 5 * dt;
+          p.mesh.rotation.y += 6 * dt;
+          const s = Math.max(0.01, p.life / p.maxLife);
+          p.mesh.scale.setScalar(s);
+        }
+      }
+
+      renderer.render(scene, camera);
+    }
+
+    // Spawn a playful starter set (1, 2, 3, 4) right on launch!
+    window.NumberblocksAPI.spawnStarterSet();
+    requestAnimationFrame(animate);
+  }
+})();
+</script>
+</body>
+</html>
